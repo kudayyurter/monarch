@@ -14,7 +14,7 @@ const ARGS = {
   brief: 'Goal: add modulo and power.', briefPath: '/wt/.monarch/brief.md', goal: 'add modulo and power',
   contextMap: { files: [{ path: 'src/calc.ts', why: 'ops' }] }, worktree: '/wt', base: 'main',
   branch: 'monarch/mod-pow', title: 'Add modulo and power', checks: { test: 'npm test', lint: null },
-  codexScript: '/plugin/skills/codex-review/run.sh',
+  reviewScript: '/plugin/skills/gemini-review/run.sh',
 }
 
 async function run(handlers) {
@@ -53,7 +53,7 @@ const base = {
   verifier: () => ({ pass: true, results: [{ check: 'test', ok: true }] }),
   shipper: (p) => ({ pushed: true, prUrl: 'https://github.com/x/y/pull/1' }),
   'pr-reviewer': (p, n) => (n === 1 ? { findings: [finding({ line: 21 }), finding({ file: 'src/mod.ts', line: 3, endLine: 3, severity: 'minor', category: 'quality' })] } : { findings: [] }),
-  'codex-bridge': () => ({ ran: true, findings: [finding({ line: 22 }), finding({ file: 'src/pow.ts', line: 50, endLine: 50, category: 'security', problem: 'x' })] }),
+  'gemini-bridge': () => ({ ran: true, findings: [finding({ line: 22 }), finding({ file: 'src/pow.ts', line: 50, endLine: 50, category: 'security', problem: 'x' })] }),
   'finding-verifier': () => ({ real: false, reason: 'handled upstream' }),
   fixer: () => ({ fixed: ['pow negative'], summary: 'fixed', commit: 'def456' }),
 }
@@ -65,7 +65,7 @@ test('happy path: builds, retries a failed task review, merges dual review, fixe
   assert.equal(result.pr, 'https://github.com/x/y/pull/1')
   assert.deepEqual(result.tasks, { done: 2, total: 2, notDone: [] })
   assert.equal(counts.builder, 3, 'T2 rebuilt once after review failure')
-  assert.equal(counts['finding-verifier'], 1, 'only the codex-only actionable finding is verified')
+  assert.equal(counts['finding-verifier'], 1, 'only the gemini-only actionable finding is verified')
   assert.equal(result.review.droppedAsFalse, 1)
   assert.equal(result.review.fixed, 1)
   assert.deepEqual(result.review.open, [])
@@ -82,10 +82,10 @@ test('happy path: builds, retries a failed task review, merges dual review, fixe
   assert.match(rebuild.prompt, /pow ignores negative exponent/)
   const comment = calls.filter(c => c.role === 'shipper').pop().prompt
   assert.match(comment, /\[both\]/)
-  assert.match(comment, /Codex review: ran/)
+  assert.match(comment, /Gemini review: ran/)
 })
 
-test('blocked task skips its dependents, PR goes draft when checks fail, codex skipped', async () => {
+test('blocked task skips its dependents, PR goes draft when checks fail, gemini skipped', async () => {
   const h = {
     ...base,
     planner: () => ({
@@ -100,7 +100,7 @@ test('blocked task skips its dependents, PR goes draft when checks fail, codex s
       ? { verdict: 'fail', findings: [finding({ file: 'a.ts' })], stash: p.includes('FINAL') ? 'monarch blocked T1' : undefined }
       : { verdict: 'pass', findings: [], commit: 'c1' }),
     verifier: () => ({ pass: false, results: [{ check: 'test', ok: false, output: 'FAIL x' }] }),
-    'codex-bridge': () => ({ ran: false, skippedReason: 'codex not logged in', findings: [] }),
+    'gemini-bridge': () => ({ ran: false, skippedReason: 'gemini not logged in', findings: [] }),
     'pr-reviewer': () => ({ findings: [] }),
   }
   const { result, counts, calls } = await run(h)
@@ -110,7 +110,7 @@ test('blocked task skips its dependents, PR goes draft when checks fail, codex s
   assert.equal(result.tasks.notDone[0].stash, 'monarch blocked T1')
   assert.equal(counts.builder, 4, 'T1 built 3 times, T3 once')
   assert.equal(result.draft, true)
-  assert.match(result.review.codex, /skipped: codex not logged in/)
+  assert.match(result.review.gemini, /skipped: gemini not logged in/)
   const prCall = calls.find(c => c.label === 'push + PR')
   assert.match(prCall.prompt, /--draft/)
   assert.match(prCall.prompt, /\[monarch: checks failing\]/)

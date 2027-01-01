@@ -39,17 +39,17 @@ test('mergeFindings pairs overlapping same-category findings as both', () => {
 
 test('mergeFindings keeps distant or different-category findings separate', () => {
   const out = H.mergeFindings([f({})], [f({ line: 40, endLine: 41 }), f({ category: 'security' })])
-  assert.deepEqual(out.map(x => x.source), ['claude', 'codex', 'codex'])
+  assert.deepEqual(out.map(x => x.source), ['claude', 'gemini', 'gemini'])
 })
 
-test('mergeFindings matches each codex finding at most once', () => {
+test('mergeFindings matches each gemini finding at most once', () => {
   const out = H.mergeFindings([f({}), f({ line: 11 })], [f({})])
   assert.deepEqual(out.map(x => x.source), ['both', 'claude'])
 })
 
 test('mergeFindings handles empty inputs', () => {
   assert.deepEqual(H.mergeFindings([], []), [])
-  assert.equal(H.mergeFindings([], [f({})])[0].source, 'codex')
+  assert.equal(H.mergeFindings([], [f({})])[0].source, 'gemini')
 })
 
 test('isActionable: blocking/major always, minor only for correctness or security', () => {
@@ -124,14 +124,14 @@ test('contextSlice gives own files plus shared ones', () => {
 })
 
 test('formatReviewComment tags sources and handles empty', () => {
-  assert.match(H.formatReviewComment([], 'Codex review: ran.'), /No open findings/)
+  assert.match(H.formatReviewComment([], 'Gemini review: ran.'), /No open findings/)
   const c = H.formatReviewComment([{ ...f({}), source: 'both', status: 'fixed' }], 'x')
   assert.match(c, /\[both\] \*\*major\*\* `a\.ts:10`/)
   assert.match(c, /fixed/)
 })
 
-test('codex findings schema is strict and consistent', () => {
-  const s = JSON.parse(readFileSync(join(root, 'skills/codex-review/findings.schema.json'), 'utf8'))
+test('gemini findings schema is strict and consistent', () => {
+  const s = JSON.parse(readFileSync(join(root, 'skills/gemini-review/findings.schema.json'), 'utf8'))
   const item = s.properties.findings.items
   assert.equal(item.additionalProperties, false)
   assert.deepEqual([...item.required].sort(), Object.keys(item.properties).sort())

@@ -1,5 +1,5 @@
 ---
-description: Build a feature autonomously. You approve one short brief; per-task subagents build, review, verify, open a PR, and run a dual Claude + Codex review.
+description: Build a feature autonomously. You approve one short brief; per-task subagents build, review, verify, open a PR, and run a dual Claude + Gemini review.
 argument-hint: "<what to build>"
 ---
 
@@ -36,9 +36,9 @@ Show the brief and ask: "Approve the brief? (yes / changes)". Stop and wait. Thi
 4. Append `.monarch/` and `.claude/worktrees/` to `<repo>/.git/info/exclude` if missing.
 5. Write the brief to `<worktree>/.monarch/brief.md`.
 6. If the scout gave `installCmd` and dependencies are not present in the worktree, run it there.
-7. Find the Codex script: `ls "${CLAUDE_PLUGIN_ROOT}/skills/codex-review/run.sh" 2>/dev/null || ls ~/.claude/plugins/cache/*/monarch/*/skills/codex-review/run.sh | tail -1`.
+7. Find the Gemini script: `ls "${CLAUDE_PLUGIN_ROOT}/skills/gemini-review/run.sh" 2>/dev/null || ls ~/.claude/plugins/cache/*/monarch/*/skills/gemini-review/run.sh | tail -1`.
 8. Call the Workflow tool with `name: "monarch:build"` and `args`:
-   `{brief, briefPath, goal, contextMap, worktree, base, branch, title, checks, codexScript}`
+   `{brief, briefPath, goal, contextMap, worktree, base, branch, title, checks, reviewScript}`
    (contextMap = the scout JSON; paths absolute; goal = the brief's Goal line).
 
 Do not watch or narrate the workflow. Wait for its completion notification.
@@ -51,7 +51,7 @@ Print at most 15 lines from the workflow result:
 PR <url> (draft: yes/no)  branch <branch>
 Tasks <done>/<total>; blocked/skipped: <id title: reason (stash name)>
 Checks: <each check ok/fail>
-Review: <fixed> fixed, <open> open, <minor> minor, <dropped> dropped as false; <codex status>
+Review: <fixed> fixed, <open> open, <minor> minor, <dropped> dropped as false; <gemini status>
 Open: <severity where: problem [source]> (one line each)
 Assumptions: <list>
 ```
