@@ -1,6 +1,6 @@
 {
   "name": "monarch",
-  "version": "0.3.3",
-  "description": "Token-lean autonomous feature development: one approved brief, then per-task subagents with review, verification, PR, and a dual Claude + Codex final review.",
+  "version": "0.4.0",
+  "description": "Token-lean autonomous feature development: one approved brief, then per-task subagents with review, verification, PR, and a dual Claude + Gemini final review.",
   "author": { "name": "kudayyurter" }
 }

@@ -12,7 +12,7 @@ Goals:
 - Keep superpowers-level code quality: one subagent per task, per-task code review, a final review, and tests on every behavior change.
 - Cut token use substantially. Target: a typical multi-task feature costs at least 3x fewer total tokens than the same feature run through superpowers subagent-driven development.
 - Reduce human intervention to one gate per feature: approving a short brief.
-- Add an independent second opinion at final review by running Codex CLI alongside Claude.
+- Add an independent second opinion at final review by running Gemini (agy) alongside Claude.
 
 Non-goals:
 
@@ -25,13 +25,13 @@ Non-goals:
 | Topic | Decision |
 |---|---|
 | Human gate | Approve the brief only. Everything after runs autonomously. |
-| Models | Opus for planning, building, reviewing, fixing. Sonnet for scouting, running checks, shipping, and the Codex bridge. No Haiku. |
+| Models | Opus for planning, building, reviewing, fixing. Sonnet for scouting, running checks, shipping, and the Gemini bridge. No Haiku. |
 | Tests | Required for every behavior change (a test that fails without the change). Strict test-first order is not required. |
 | Fix loops | Max 2 rounds per loop. After that, the item is marked blocked and reported. |
 | Packaging | Plugin `monarch` in its own git repo at `~/DEV/monarch`, installed through a local marketplace. |
 | Git output | Isolated worktree on a feature branch, one commit per task, pushed, PR opened, PR reviewed. |
 | Orchestration | Main session writes the brief; a saved Workflow script (`workflows/build.js`) runs everything after approval. |
-| Final review | Claude `pr-reviewer` and Codex run in parallel; findings are merged, single-source findings are verified. |
+| Final review | Claude `pr-reviewer` and Gemini run in parallel; findings are merged, single-source findings are verified. |
 
 ## 3. Flow
 
@@ -56,12 +56,12 @@ Non-goals:
   PR      shipper (Sonnet): push, gh pr create (brief, task list, assumptions in body)
   Review  parallel:
             pr-reviewer (Opus, high effort) -> findings[]
-            codex-bridge (Sonnet) runs skills/codex-review/run.sh -> findings[]
+            gemini-bridge (Sonnet) runs skills/gemini-review/run.sh -> findings[]
           merge (plain JS): dedup by file + overlapping line range + category
             both sources -> confirmed
             one source   -> finding-verifier (Opus, high effort) keeps or drops
           blocking confirmed findings -> fixer -> verify -> push (max 2 rounds)
-          shipper posts one PR comment; findings tagged [claude] / [codex] / [both]
+          shipper posts one PR comment; findings tagged [claude] / [gemini] / [both]
   Report  return {pr, tasks, checks, findings, assumptions, skipped}
   5. main prints the report (about 15 lines)
 ```
@@ -83,7 +83,7 @@ Each agent is a file in `agents/` with `model` in its frontmatter. Each definiti
 | shipper | Sonnet | low | branch, PR body, comment body | `{pushed, prUrl, commentUrl}` |
 | pr-reviewer | Opus | high | brief, full diff vs base, task list | `{findings: [...]}` |
 | finding-verifier | Opus | high | one finding, relevant code | `{real: bool, reason}` |
-| codex-bridge | Sonnet | low | worktree path, base, brief | `{ran: bool, skippedReason, findings: [...]}` |
+| gemini-bridge | Sonnet | low | worktree path, base, brief | `{ran: bool, skippedReason, findings: [...]}` |
 
 Severity values: `blocking`, `major`, `minor`. A finding is actionable, and triggers a fix round, when it is `blocking` or `major`, or when its category is `correctness` or `security` at any severity (except "cannot verify" notes). Other `minor` findings are listed in the PR comment and report.
 
@@ -93,22 +93,22 @@ Category values (used for dedup): `correctness`, `security`, `spec-gap`, `integr
 
 ## 5. Token rules
 
-1. No SessionStart hook and no always-on context. Skills load only when `/monarch` or `/monarch:codex-review` runs. Superpowers must be disabled while monarch is in use.
+1. No SessionStart hook and no always-on context. Skills load only when `/monarch` or `/monarch:gemini-review` runs. Superpowers must be disabled while monarch is in use.
 2. Thin main session. Main reads the scout map, not source files, and sees only the final report after launch.
 3. Context packets. `build.js` builds each agent prompt from parts:
    - builder: brief goal, its task, its context-map slice, interfaces of tasks it depends on. Not the full plan.
    - task-reviewer: task acceptance checks plus `git diff -- <task files>`. Opens full files only when the diff alone is not enough.
    - fixer: findings plus affected files.
-   - pr-reviewer and Codex: brief, `git diff <base>...HEAD`, task list.
+   - pr-reviewer and Gemini: brief, `git diff <base>...HEAD`, task list.
 4. Structured returns. Every workflow agent call uses `schema`. Summaries are capped at 3 lines.
 5. Short agent definitions (300 words max).
 6. Effort tiers as in the agent table.
 7. Tools decide pass/fail: tests, lint, typecheck, build.
 8. Hard caps in code: 2 builder fix rounds per task, 2 verify rounds, 2 review rounds, 1 retry for a dead agent.
 
-## 6. Codex review
+## 6. Gemini review
 
-Skill `skills/codex-review/` works both inside the workflow (through `codex-bridge`) and standalone as `/monarch:codex-review [PR number | --base <branch>]`.
+Skill `skills/gemini-review/` works both inside the workflow (through `gemini-bridge`) and standalone as `/monarch:gemini-review [PR number | --base <branch>]`.
 
 `run.sh` contract:
 
@@ -116,7 +116,7 @@ Skill `skills/codex-review/` works both inside the workflow (through `codex-brid
 run.sh start --cd <dir> --base <branch> [--brief <file>] --out <json> [--timeout <seconds>]
 run.sh wait <id> [--max <seconds>]
 exit 0: ran, findings written to <json>
-exit 2: skipped (codex missing, not logged in); reason on stderr
+exit 2: skipped (agy, node or sandbox-exec missing); reason on stderr
 exit 3: timed out; partial log kept
 exit 4: still running (wait only)
 ```
@@ -124,18 +124,20 @@ exit 4: still running (wait only)
 It runs:
 
 ```
-codex exec -s read-only -C <dir> \
-  --output-schema findings.schema.json \
-  -o <json> "<review prompt with base and brief>"
+sandbox-exec -f <run>/sandbox.sb agy --no-server --model gemini-4-neon-high \
+  --settings <run>/settings.json --output-format json \
+  --json-schema findings.schema.json --print=<prompt>
 ```
 
-The command runs detached with its log at `.monarch/codex/<run>/log`. The default timeout is 900 seconds, enforced by `run.sh` itself. Because one foreground Bash call is capped at 10 minutes, `run.sh` has two modes: `run.sh start ...` launches Codex detached and prints a run id, and `run.sh wait <id> --max 540` blocks until Codex finishes or 540 seconds pass (exit 4 means still running). The bridge agent calls `start` once, then `wait` until it gets a final exit code.
+agy has no read-only mode, so the sandbox denies file writes outside the run folder and agy's own state (`~/.gemini`). `--no-server` keeps the work inside that sandbox. The findings are `structured_output` of its answer. Codex did this review until 2026-12-28.
+
+The command runs detached with its log at `.monarch/gemini/<run>/log`. The default timeout is 900 seconds, enforced by `run.sh` itself. Because one foreground Bash call is capped at 10 minutes, `run.sh` has two modes: `run.sh start ...` launches Gemini detached and prints a run id, and `run.sh wait <id> --max 540` blocks until Gemini finishes or 540 seconds pass (exit 4 means still running). The bridge agent calls `start` once, then `wait` until it gets a final exit code.
 
 `findings.schema.json` matches the Claude finding shape (`severity`, `category`, `file`, `line`, `endLine`, `problem`, `fix`). This lets the merge step treat both sources the same way.
 
 Standalone mode returns the findings to the calling Claude session as a compact list and does not fix anything unless the user asks.
 
-If Codex is skipped or times out, the review continues Claude-only, and the report states `codex review skipped: <reason>`.
+If Gemini is skipped or times out, the review continues Claude-only, and the report states `gemini review skipped: <reason>`.
 
 ## 7. Failure handling
 
@@ -157,7 +159,7 @@ State and resume: the Workflow journal handles resume (`resumeFromRunId`). Finis
 PR #42 (draft: no)  branch monarch/add-rate-limit
 Tasks 5/6 done, 1 blocked: T4 redis adapter (reason)
 Checks: tests 48 pass, lint ok, typecheck ok
-Review: 3 findings fixed, 1 open (minor) [codex]
+Review: 3 findings fixed, 1 open (minor) [gemini]
 Assumptions: ...
 Skipped: none
 ```
@@ -169,11 +171,11 @@ Skipped: none
   .claude-plugin/plugin.json
   .claude-plugin/marketplace.json
   commands/monarch.md
-  skills/codex-review/SKILL.md
-  skills/codex-review/run.sh
-  skills/codex-review/findings.schema.json
+  skills/gemini-review/SKILL.md
+  skills/gemini-review/run.sh
+  skills/gemini-review/findings.schema.json
   agents/scout.md planner.md builder.md task-reviewer.md verifier.md
-         fixer.md shipper.md pr-reviewer.md finding-verifier.md codex-bridge.md
+         fixer.md shipper.md pr-reviewer.md finding-verifier.md gemini-bridge.md
   workflows/build.js
   tests/
   docs/specs/
@@ -184,7 +186,7 @@ The brief template lives inline in `commands/monarch.md` (no separate skill, to 
 
 ## 10. Testing
 
-- `run.sh`: shell tests with a fake `codex` on `PATH` covering success (fixture JSON), timeout, not installed, and not logged in.
+- `run.sh`: shell tests with a fake `agy` and a fake sandbox covering success (fixture JSON), an answer without findings, timeout, not installed, and no sandbox.
 - Merge and dedup logic: pure, dependency-free functions in `build.js`, extracted by a node test harness and unit tested (both-source match, line-range overlap, category mismatch, single-source routing).
 - Agent schemas: a node test checks every schema is valid JSON Schema with `required` within `properties`.
 - End to end: fixture repo `tests/fixture-app` (small TypeScript library with vitest). Run `/monarch "add modulo and power operations"` and check: branch created, one commit per task, tests pass, review comment produced, report printed.

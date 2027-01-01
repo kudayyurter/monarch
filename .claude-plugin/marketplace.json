@@ -6,7 +6,7 @@
   "plugins": [
     {
       "name": "monarch",
-      "description": "Brief-gated autonomous feature development with per-task review and dual Claude + Codex PR review.",
+      "description": "Brief-gated autonomous feature development with per-task review and dual Claude + Gemini PR review.",
       "source": "./",
       "category": "development"
     }

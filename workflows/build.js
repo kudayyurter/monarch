@@ -1,13 +1,13 @@
 export const meta = {
   name: 'build',
-  description: 'monarch: plan an approved brief, build each task with its own reviewed subagent, verify, open a PR, and run a dual Claude + Codex final review',
-  whenToUse: 'Launched by /monarch after the user approves the brief. Needs args {brief, briefPath, contextMap, worktree, base, branch, title, checks, codexScript}.',
+  description: 'monarch: plan an approved brief, build each task with its own reviewed subagent, verify, open a PR, and run a dual Claude + Gemini final review',
+  whenToUse: 'Launched by /monarch after the user approves the brief. Needs args {brief, briefPath, contextMap, worktree, base, branch, title, checks, reviewScript}.',
   phases: [
     { title: 'Plan', detail: 'planner splits the brief into tasks' },
     { title: 'Build', detail: 'one builder + one reviewer per task, max 2 fix rounds' },
     { title: 'Verify', detail: 'full checks, max 2 fixer rounds' },
     { title: 'Ship', detail: 'push and open PR' },
-    { title: 'Review', detail: 'Claude pr-reviewer + Codex in parallel, merge, verify, fix' },
+    { title: 'Review', detail: 'Claude pr-reviewer + Gemini in parallel, merge, verify, fix' },
   ],
 }
 
@@ -39,20 +39,20 @@ function sameIssue(a, b) {
   return a.file === b.file && a.category === b.category && rangesOverlap(a, b, 3)
 }
 
-// Pair Claude and Codex findings. Matches become source 'both'; the rest keep their single source.
-function mergeFindings(claude, codex) {
+// Pair Claude and Gemini findings. Matches become source 'both'; the rest keep their single source.
+function mergeFindings(claude, gemini) {
   const used = new Set()
   const out = []
   for (const c of claude) {
-    const j = codex.findIndex((x, i) => !used.has(i) && sameIssue(c, x))
+    const j = gemini.findIndex((x, i) => !used.has(i) && sameIssue(c, x))
     if (j >= 0) {
       used.add(j)
-      out.push({ ...c, severity: maxSeverity(c.severity, codex[j].severity), source: 'both', codexProblem: codex[j].problem })
+      out.push({ ...c, severity: maxSeverity(c.severity, gemini[j].severity), source: 'both', geminiProblem: gemini[j].problem })
     } else {
       out.push({ ...c, source: 'claude' })
     }
   }
-  codex.forEach((x, i) => { if (!used.has(i)) out.push({ ...x, source: 'codex' }) })
+  gemini.forEach((x, i) => { if (!used.has(i)) out.push({ ...x, source: 'gemini' }) })
   return out
 }
 
@@ -138,10 +138,10 @@ function findingLine(f) {
   return `- [${f.severity}] ${where} — ${f.problem} Fix: ${f.fix}`
 }
 
-function formatReviewComment(findings, codexStatus) {
+function formatReviewComment(findings, geminiStatus) {
   const tag = f => (f.source ? `[${f.source}] ` : '')
   const lines = ['## monarch review', '']
-  lines.push(codexStatus)
+  lines.push(geminiStatus)
   lines.push('')
   if (findings.length === 0) {
     lines.push('No open findings.')
@@ -256,7 +256,7 @@ const SHIP = {
   },
   required: ['pushed'],
 }
-const CODEX = {
+const GEMINI = {
   type: 'object',
   properties: {
     ran: { type: 'boolean' },
@@ -269,7 +269,7 @@ const VERDICT = { type: 'object', properties: { real: { type: 'boolean' }, reaso
 
 const EFFORT = {
   scout: 'low', planner: 'medium', builder: 'medium', 'task-reviewer': 'medium', verifier: 'low',
-  fixer: 'medium', shipper: 'low', 'pr-reviewer': 'high', 'finding-verifier': 'high', 'codex-bridge': 'low',
+  fixer: 'medium', shipper: 'low', 'pr-reviewer': 'high', 'finding-verifier': 'high', 'gemini-bridge': 'low',
 }
 
 // One retry when an agent dies; null after that.
@@ -439,17 +439,17 @@ const reviewContext = [
   edgeCases.length ? `Edge cases the plan committed to (each must be handled and tested):\n${edgeCases.map(e => `- ${e.task}: ${e.case}. Expected: ${e.expected}`).join('\n')}` : '',
   `Tasks:\n${tasks.map(t => `- ${t.id} ${t.title} [${status[t.id]}]`).join('\n')}`,
 ].filter(Boolean).join('\n\n')
-const [claudeReview, codexReview] = await parallel([
+const [claudeReview, geminiReview] = await parallel([
   () => call('pr-reviewer', `${reviewContext}\n\nReview git diff ${BASE}...HEAD.`, FINDINGS, 'pr-review claude', 'Review'),
-  () => call('codex-bridge', `${header}\nScript: ${A.codexScript}\nBase: ${BASE}\nBrief file: ${A.briefPath}`, CODEX, 'pr-review codex', 'Review'),
+  () => call('gemini-bridge', `${header}\nScript: ${A.reviewScript}\nBase: ${BASE}\nBrief file: ${A.briefPath}`, GEMINI, 'pr-review gemini', 'Review'),
 ])
-const codexRan = !!(codexReview && codexReview.ran)
-const codexStatus = codexRan
-  ? `Codex review: ran (${codexReview.findings.length} raw findings).`
-  : `Codex review skipped: ${codexReview?.skippedReason || 'bridge agent failed'}.`
-log(codexStatus)
+const geminiRan = !!(geminiReview && geminiReview.ran)
+const geminiStatus = geminiRan
+  ? `Gemini review: ran (${geminiReview.findings.length} raw findings).`
+  : `Gemini review skipped: ${geminiReview?.skippedReason || 'bridge agent failed'}.`
+log(geminiStatus)
 
-const merged = mergeFindings(claudeReview?.findings || [], codexRan ? codexReview.findings : [])
+const merged = mergeFindings(claudeReview?.findings || [], geminiRan ? geminiReview.findings : [])
 const toVerify = merged.filter(f => f.source !== 'both' && isActionable(f))
 const verdicts = await parallel(toVerify.map(f => () =>
   call('finding-verifier', `${header}\nFinding (reported by ${f.source} only):\n${findingLine(f)}\nCategory: ${f.category || 'unknown'}`, VERDICT, `verify ${f.file}:${f.line || ''}`, 'Review')))
@@ -478,7 +478,7 @@ for (let round = 1; round <= MAX_FIX_ROUNDS && open.length > 0; round++) {
 const finalChecksPass = !!(checks && checks.pass)
 const minorFindings = confirmed.filter(f => !isActionable(f))
 const commentFindings = [...fixedFindings, ...open.map(f => ({ ...f, status: 'open' })), ...minorFindings]
-const comment = formatReviewComment(commentFindings, codexStatus)
+const comment = formatReviewComment(commentFindings, geminiStatus)
 
 const finalOps = [
   '1. Push the branch (new fix commits may exist).',
@@ -498,7 +498,7 @@ return {
   tasks: taskReport,
   checks: { pass: finalChecksPass, results: (checks?.results || []).map(r => ({ check: r.check, ok: r.ok })) },
   review: {
-    codex: codexStatus,
+    gemini: geminiStatus,
     fixed: fixedFindings.length,
     open: open.map(f => ({ severity: f.severity, where: `${f.file}:${f.line || ''}`, problem: f.problem, source: f.source })),
     minor: minorFindings.length,

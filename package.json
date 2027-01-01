@@ -3,6 +3,6 @@
   "private": true,
   "type": "module",
   "scripts": {
-    "test": "node --test tests/*.test.mjs && bash tests/codex-run.test.sh"
+    "test": "node --test tests/*.test.mjs && bash tests/gemini-run.test.sh"
   }
 }
